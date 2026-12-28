@@ -1,0 +1,7 @@
+.gradle/
+build/
+.cxx/
+*.dylib
+*.app/
+gd.bin
+Resources/
