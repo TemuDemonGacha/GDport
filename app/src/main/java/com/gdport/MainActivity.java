@@ -2,6 +2,8 @@ package com.gdport;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -12,6 +14,9 @@ import android.text.InputType;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.MultiFormatWriter;
+import com.google.zxing.common.BitMatrix;
 import java.io.File;
 import java.io.InputStream;
 import java.net.URL;
@@ -27,6 +32,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private Button action;
     private ProgressBar bar;
+    private ImageView qrView;
     private SteamDownload steam;
 
     @Override protected void onCreate(Bundle b) {
@@ -109,6 +115,11 @@ public class MainActivity extends Activity {
         return l;
     }
 
+    private void startSteam(String user, String pass) {
+        steam = new SteamDownload(this, user, pass, new File(getExternalFilesDir(null), "gd"));
+        new Thread(steam).start();
+    }
+
     void showLogin() {
         LinearLayout l = panel(420);
         l.addView(text("INICIAR SESI\u00d3N", 24, Color.WHITE));
@@ -122,6 +133,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(12);
         l.addView(action, lp);
+        Button qr = button("Entrar con c\u00f3digo QR", FIELD);
+        l.addView(qr, lp);
         status = text("", 13, 0xffafafaf);
         l.addView(status);
         action.setOnClickListener(v -> {
@@ -130,9 +143,44 @@ public class MainActivity extends Activity {
             if (u.isEmpty() || p.isEmpty()) return;
             pass.setText("");
             action.setEnabled(false);
-            steam = new SteamDownload(this, u, p, new File(getExternalFilesDir(null), "gd"));
-            new Thread(steam).start();
+            qr.setEnabled(false);
+            startSteam(u, p);
         });
+        qr.setOnClickListener(v -> {
+            showQrScreen();
+            startSteam(null, null);
+        });
+    }
+
+    private void showQrScreen() {
+        LinearLayout l = panel(420);
+        l.addView(text("Escanea con la app m\u00f3vil de Steam", 16, Color.WHITE));
+        qrView = new ImageView(this);
+        l.addView(qrView, new LinearLayout.LayoutParams(-1, dp(220)));
+        status = text("", 13, 0xffafafaf);
+        l.addView(status);
+        Button back = button("Volver", FIELD);
+        l.addView(back);
+        back.setOnClickListener(v -> {
+            steam.stop();
+            steam = null;
+            showLogin();
+        });
+    }
+
+    void showQrCode(String url) {
+        try {
+            BitMatrix m = new MultiFormatWriter().encode(url, BarcodeFormat.QR_CODE, 400, 400);
+            Bitmap bmp = Bitmap.createBitmap(400, 400, Bitmap.Config.RGB_565);
+            for (int x = 0; x < 400; x++)
+                for (int y = 0; y < 400; y++) bmp.setPixel(x, y, m.get(x, y) ? Color.BLACK : Color.WHITE);
+            runOnUiThread(() -> {
+                qrView.setImageBitmap(bmp);
+                status.setText("Esperando confirmaci\u00f3n...");
+            });
+        } catch (Exception e) {
+            log("No se pudo crear el QR: " + e);
+        }
     }
 
     void showLibrary(boolean installed) {
@@ -175,10 +223,19 @@ public class MainActivity extends Activity {
     private void showGame() {
         TextView t = text("Cargando el binario...", 12, Color.WHITE);
         t.setGravity(Gravity.START);
+        Button copy = button("Copiar informe", BLUE);
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.addView(copy);
+        l.addView(t);
         ScrollView s = new ScrollView(this);
         s.setBackgroundColor(Color.BLACK);
-        s.addView(t);
+        s.addView(l);
         setContentView(s);
+        copy.setOnClickListener(v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("informe", t.getText()));
+            copy.setText("Copiado");
+        });
         File bin = steam.binary();
         new Thread(() -> {
             String r = bin == null ? "No se encuentra el binario" : analyze(bin.getAbsolutePath());
@@ -202,9 +259,9 @@ public class MainActivity extends Activity {
     }
 
     // Sesion terminada: vuelve al login conservando el mensaje de error
-    void sessionEnded() {
+    void sessionEnded(SteamDownload ended) {
         runOnUiThread(() -> {
-            if (isDestroyed()) return;
+            if (isDestroyed() || ended != steam) return;
             CharSequence last = status.getText();
             showLogin();
             status.setText(last);

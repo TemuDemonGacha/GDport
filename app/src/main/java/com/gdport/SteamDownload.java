@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 // La contrasena y el token solo viven en memoria: no se guardan.
+// Con user == null se inicia sesion por codigo QR.
 class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private static final int GD_APP_ID = 322170;
     private final MainActivity ui;
@@ -29,6 +30,7 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private volatile boolean running = true;
     private volatile boolean failed;
     private volatile List<License> licenses;
+    private volatile CompletableFuture<AuthPollResult> poll;
     private SteamClient client;
 
     SteamDownload(MainActivity ui, String user, String pass, File dir) {
@@ -39,7 +41,11 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
         this.done = new File(dir, ".completo");
     }
 
-    void stop() { running = false; }
+    void stop() {
+        running = false;
+        CompletableFuture<AuthPollResult> p = poll;
+        if (p != null) p.cancel(true);
+    }
 
     File binary() { return find(dir); }
 
@@ -79,21 +85,30 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
             ui.log("Error: " + e);
         } finally {
             if (client != null) client.disconnect();
-            ui.sessionEnded();
+            ui.sessionEnded(this);
         }
     }
 
     private void logOn(SteamUser steamUser) {
         try {
+            if (!running) return;
             AuthSessionDetails auth = new AuthSessionDetails();
-            auth.username = user;
-            auth.password = pass;
             auth.deviceFriendlyName = "GD Port";
             auth.persistentSession = false;
-            auth.authenticator = this;
-            AuthPollResult result = client.getAuthentication()
-                .beginAuthSessionViaCredentials(auth).get()
-                .pollingWaitForResult().get();
+            if (user == null) {
+                QrAuthSession qr = client.getAuthentication().beginAuthSessionViaQR(auth).get();
+                qr.setChallengeUrlChanged(s -> ui.showQrCode(s.getChallengeUrl()));
+                ui.showQrCode(qr.getChallengeUrl());
+                poll = qr.pollingWaitForResult();
+            } else {
+                auth.username = user;
+                auth.password = pass;
+                auth.authenticator = this;
+                poll = client.getAuthentication().beginAuthSessionViaCredentials(auth).get()
+                    .pollingWaitForResult();
+            }
+            if (!running) return;
+            AuthPollResult result = poll.get();
             pass = null;
             LogOnDetails details = new LogOnDetails();
             details.setUsername(result.getAccountName());
@@ -101,7 +116,7 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
             details.setLoginID(149);
             steamUser.logOn(details);
         } catch (Exception e) {
-            ui.log("Fallo el login: " + e.getMessage());
+            if (running) ui.log("Fallo el login: " + e.getMessage());
             running = false;
         }
     }
