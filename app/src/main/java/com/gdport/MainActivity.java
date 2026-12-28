@@ -2,11 +2,19 @@ package com.gdport;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
-import android.view.WindowManager;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.File;
+import java.io.InputStream;
+import java.net.URL;
 import java.security.Security;
 import java.util.concurrent.CompletableFuture;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -14,62 +22,199 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
 public class MainActivity extends Activity {
     static { System.loadLibrary("gdloader"); }
     static native String analyze(String path);
-    private TextView out;
-    private Button login;
+    private static final String CDN = "https://cdn.cloudflare.steamstatic.com/steam/apps/322170/";
+    private static final int BG = 0xff1b2838, PANEL = 0xff171d25, FIELD = 0xff32353c, BLUE = 0xff1a9fff, GREEN = 0xff5ba32b;
+    private TextView status;
+    private Button action;
+    private ProgressBar bar;
+    private SteamDownload steam;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         // Android trae un BouncyCastle recortado: se sustituye por el completo
         Security.removeProvider("BC");
         Security.addProvider(new BouncyCastleProvider());
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setFitsSystemWindows(true);
-        root.setPadding(32, 32, 32, 32);
-        EditText user = new EditText(this);
-        user.setHint("Usuario de Steam");
-        user.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        EditText pass = new EditText(this);
-        pass.setHint("Contrase\u00f1a");
-        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        login = new Button(this);
-        login.setText("Entrar y descargar Geometry Dash");
-        out = new TextView(this);
-        out.setTextIsSelectable(true);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(out);
-        root.addView(user);
-        root.addView(pass);
-        root.addView(login);
-        root.addView(scroll);
-        setContentView(root);
-        login.setOnClickListener(v -> {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams p = getWindow().getAttributes();
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(p);
+        }
+        showLogin();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    @Override protected void onDestroy() {
+        if (steam != null) steam.stop();
+        super.onDestroy();
+    }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private TextView text(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(4), 0, dp(4));
+        return t;
+    }
+
+    private GradientDrawable box(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(4));
+        return g;
+    }
+
+    private Button button(String s, int color) {
+        Button x = new Button(this);
+        x.setText(s);
+        x.setTextColor(Color.WHITE);
+        x.setTextSize(16);
+        x.setBackground(box(color));
+        return x;
+    }
+
+    private EditText field(int type) {
+        EditText e = new EditText(this);
+        e.setInputType(type);
+        e.setSingleLine();
+        e.setTextColor(Color.WHITE);
+        e.setBackground(box(FIELD));
+        e.setPadding(dp(10), dp(8), dp(10), dp(8));
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        return e;
+    }
+
+    private LinearLayout panel(int width) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(24), dp(16), dp(24), dp(16));
+        l.setBackground(box(PANEL));
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        s.setBackgroundColor(BG);
+        FrameLayout center = new FrameLayout(this);
+        center.addView(l, new FrameLayout.LayoutParams(dp(width), -2, Gravity.CENTER));
+        s.addView(center);
+        setContentView(s);
+        return l;
+    }
+
+    void showLogin() {
+        LinearLayout l = panel(420);
+        l.addView(text("INICIAR SESI\u00d3N", 24, Color.WHITE));
+        l.addView(text("Nombre de cuenta de Steam", 12, BLUE));
+        EditText user = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        l.addView(user);
+        l.addView(text("Contrase\u00f1a", 12, 0xffafafaf));
+        EditText pass = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        l.addView(pass);
+        action = button("Iniciar sesi\u00f3n", BLUE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(12);
+        l.addView(action, lp);
+        status = text("", 13, 0xffafafaf);
+        l.addView(status);
+        action.setOnClickListener(v -> {
             String u = user.getText().toString().trim();
             String p = pass.getText().toString();
             if (u.isEmpty() || p.isEmpty()) return;
             pass.setText("");
-            login.setEnabled(false);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            File dir = new File(getExternalFilesDir(null), "gd");
-            new Thread(new SteamDownload(this, u, p, dir)).start();
+            action.setEnabled(false);
+            steam = new SteamDownload(this, u, p, new File(getExternalFilesDir(null), "gd"));
+            new Thread(steam).start();
         });
     }
 
-    void log(String s) {
-        runOnUiThread(() -> out.setText(s + "\n" + out.getText()));
+    void showLibrary(boolean installed) {
+        LinearLayout l = panel(520);
+        ImageView logo = new ImageView(this);
+        logo.setAdjustViewBounds(true);
+        logo.setImageResource(R.drawable.ic_logo);
+        l.addView(logo, new LinearLayout.LayoutParams(-1, dp(140)));
+        loadLogo(logo);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setVisibility(View.GONE);
+        l.addView(bar);
+        action = button(installed ? "\u25b6  JUGAR" : "DESCARGAR", installed ? GREEN : BLUE);
+        l.addView(action);
+        status = text("", 13, 0xffafafaf);
+        l.addView(status);
+        action.setOnClickListener(v -> {
+            if (installed) { showGame(); return; }
+            action.setEnabled(false);
+            bar.setVisibility(View.VISIBLE);
+            steam.download();
+        });
     }
 
-    void finished() {
+    private void loadLogo(ImageView view) {
+        new Thread(() -> {
+            for (String name : new String[] {"logo.png", "header.jpg"}) {
+                try (InputStream in = new URL(CDN + name).openStream()) {
+                    Bitmap bmp = BitmapFactory.decodeStream(in);
+                    if (bmp == null) continue;
+                    runOnUiThread(() -> view.setImageBitmap(bmp));
+                    return;
+                } catch (Exception ignored) {
+                    // se prueba la siguiente imagen
+                }
+            }
+        }).start();
+    }
+
+    private void showGame() {
+        TextView t = text("Cargando el binario...", 12, Color.WHITE);
+        t.setGravity(Gravity.START);
+        ScrollView s = new ScrollView(this);
+        s.setBackgroundColor(Color.BLACK);
+        s.addView(t);
+        setContentView(s);
+        File bin = steam.binary();
+        new Thread(() -> {
+            String r = bin == null ? "No se encuentra el binario" : analyze(bin.getAbsolutePath());
+            runOnUiThread(() -> t.setText("El juego a\u00fan no puede arrancar: el port est\u00e1 en desarrollo.\n\n" + r));
+        }).start();
+    }
+
+    void log(String s) {
+        runOnUiThread(() -> status.setText(s));
+    }
+
+    void progress(int percent) {
+        runOnUiThread(() -> bar.setProgress(percent));
+    }
+
+    void retry() {
         runOnUiThread(() -> {
-            login.setEnabled(true);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            action.setEnabled(true);
+            bar.setVisibility(View.GONE);
+        });
+    }
+
+    // Sesion terminada: vuelve al login conservando el mensaje de error
+    void sessionEnded() {
+        runOnUiThread(() -> {
+            if (isDestroyed()) return;
+            CharSequence last = status.getText();
+            showLogin();
+            status.setText(last);
         });
     }
 
     CompletableFuture<String> askCode(String title) {
         CompletableFuture<String> f = new CompletableFuture<>();
         runOnUiThread(() -> {
-            EditText code = new EditText(this);
+            EditText code = field(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
             new AlertDialog.Builder(this).setTitle(title).setView(code).setCancelable(false)
                 .setPositiveButton("Enviar", (d, w) -> f.complete(code.getText().toString().trim()))
                 .setNegativeButton("Cancelar", (d, w) -> f.cancel(false))

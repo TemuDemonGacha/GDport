@@ -5,6 +5,7 @@ import in.dragonbra.javasteam.depotdownloader.IDownloadListener;
 import in.dragonbra.javasteam.depotdownloader.data.*;
 import in.dragonbra.javasteam.enums.EResult;
 import in.dragonbra.javasteam.steam.authentication.*;
+import in.dragonbra.javasteam.steam.handlers.steamapps.License;
 import in.dragonbra.javasteam.steam.handlers.steamapps.callback.LicenseListCallback;
 import in.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails;
 import in.dragonbra.javasteam.steam.handlers.steamuser.SteamUser;
@@ -24,24 +25,30 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private final String user;
     private String pass;
     private final File dir;
+    private final File done;
     private volatile boolean running = true;
-    private boolean failed;
+    private volatile boolean failed;
+    private volatile List<License> licenses;
+    private SteamClient client;
 
     SteamDownload(MainActivity ui, String user, String pass, File dir) {
         this.ui = ui;
         this.user = user;
         this.pass = pass;
         this.dir = dir;
+        this.done = new File(dir, ".completo");
     }
 
+    void stop() { running = false; }
+
+    File binary() { return find(dir); }
+
     @Override public void run() {
-        SteamClient client = null;
         try {
             client = new SteamClient();
-            SteamClient c = client;
-            CallbackManager manager = new CallbackManager(c);
-            SteamUser steamUser = c.getHandler(SteamUser.class);
-            manager.subscribe(ConnectedCallback.class, cb -> logOn(c, steamUser));
+            CallbackManager manager = new CallbackManager(client);
+            SteamUser steamUser = client.getHandler(SteamUser.class);
+            manager.subscribe(ConnectedCallback.class, cb -> logOn(steamUser));
             manager.subscribe(DisconnectedCallback.class, cb -> {
                 if (running) ui.log("Desconectado de Steam");
                 running = false;
@@ -55,27 +62,28 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
             manager.subscribe(LicenseListCallback.class, cb -> {
                 if (cb.getResult() != EResult.OK) {
                     ui.log("No se pudieron leer las licencias");
-                } else {
-                    try (DepotDownloader d = new DepotDownloader(c, cb.getLicenseList(), false)) {
-                        download(d);
-                    } catch (Throwable e) {
-                        ui.log("Error de descarga: " + e);
-                    }
+                    running = false;
+                    return;
                 }
-                running = false;
+                boolean first = licenses == null;
+                licenses = cb.getLicenseList();
+                if (first) {
+                    boolean installed = done.exists() && binary() != null;
+                    ui.runOnUiThread(() -> ui.showLibrary(installed));
+                }
             });
             ui.log("Conectando a Steam...");
-            c.connect();
+            client.connect();
             while (running) manager.runWaitCallbacks(1000L);
         } catch (Throwable e) {
             ui.log("Error: " + e);
         } finally {
             if (client != null) client.disconnect();
-            ui.finished();
+            ui.sessionEnded();
         }
     }
 
-    private void logOn(SteamClient client, SteamUser steamUser) {
+    private void logOn(SteamUser steamUser) {
         try {
             AuthSessionDetails auth = new AuthSessionDetails();
             auth.username = user;
@@ -98,22 +106,31 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
         }
     }
 
-    private void download(DepotDownloader d) throws Exception {
-        dir.mkdirs();
-        d.addListener(this);
-        d.add(new AppItem(GD_APP_ID, false, dir.getAbsolutePath(), "public", "",
-            false, "macos", false, "64", false, "english", false,
-            List.of(), List.of(), false, false));
-        d.finishAdding();
-        d.awaitCompletion();
-        d.removeListener(this);
-        File bin = find(dir);
-        if (failed || bin == null) {
-            ui.log("La descarga no se completo");
-        } else {
-            ui.log(MainActivity.analyze(bin.getAbsolutePath()));
-            ui.log("Descargado en " + dir);
-        }
+    // En su propio hilo, para que el bucle de callbacks siga atendiendo a Steam
+    void download() {
+        failed = false;
+        new Thread(() -> {
+            dir.mkdirs();
+            done.delete();
+            try (DepotDownloader d = new DepotDownloader(client, licenses, false)) {
+                d.addListener(this);
+                d.add(new AppItem(GD_APP_ID, false, dir.getAbsolutePath(), "public", "",
+                    false, "macos", false, "64", false, "english", false,
+                    List.of(), List.of(), false, false));
+                d.finishAdding();
+                d.awaitCompletion();
+                d.removeListener(this);
+                if (failed || binary() == null || !done.createNewFile()) {
+                    ui.log("La descarga no se completo");
+                    ui.retry();
+                } else {
+                    ui.runOnUiThread(() -> ui.showLibrary(true));
+                }
+            } catch (Throwable e) {
+                ui.log("Error de descarga: " + e);
+                ui.retry();
+            }
+        }).start();
     }
 
     private static File find(File f) {
@@ -147,7 +164,8 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     }
     @Override public void onStatusUpdate(String message) { ui.log(message); }
     @Override public void onFileCompleted(int depot, String file, float percent) {
-        ui.log(Math.round(percent * 100) + "% " + file);
+        ui.progress(Math.round(percent * 100));
+        ui.log(Math.round(percent * 100) + "%");
     }
     @Override public void onDepotCompleted(int depot, long compressed, long uncompressed) {}
 }
