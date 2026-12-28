@@ -30,7 +30,17 @@ FetchContent_Declare(
     GIT_TAG e877e782fb965c4e870d2ecf6aff58dddc6290ae
     GIT_SHALLOW FALSE
 )
-FetchContent_MakeAvailable(gnustep_objc_runtime)
+FetchContent_GetProperties(gnustep_objc_runtime)
+if(NOT gnustep_objc_runtime_POPULATED)
+    FetchContent_Populate(gnustep_objc_runtime)
+endif()
+
+set(OBJC_RUNTIME_CMAKE "${gnustep_objc_runtime_SOURCE_DIR}/CMakeLists.txt")
+file(READ "${OBJC_RUNTIME_CMAKE}" OBJC_RUNTIME_CMAKE_CONTENTS)
+string(REPLACE [[${CMAKE_SOURCE_DIR}]] [[${CMAKE_CURRENT_SOURCE_DIR}]] OBJC_RUNTIME_CMAKE_CONTENTS "${OBJC_RUNTIME_CMAKE_CONTENTS}")
+string(REPLACE [[${CMAKE_BINARY_DIR}]] [[${CMAKE_CURRENT_BINARY_DIR}]] OBJC_RUNTIME_CMAKE_CONTENTS "${OBJC_RUNTIME_CMAKE_CONTENTS}")
+file(WRITE "${OBJC_RUNTIME_CMAKE}" "${OBJC_RUNTIME_CMAKE_CONTENTS}")
+add_subdirectory("${gnustep_objc_runtime_SOURCE_DIR}" "${gnustep_objc_runtime_BINARY_DIR}")
 
 set_target_properties(objc PROPERTIES VERSION "" SOVERSION "" OUTPUT_NAME "objc")
 
