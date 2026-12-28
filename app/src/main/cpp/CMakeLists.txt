@@ -1,5 +1,30 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(gdloader CXX)
-set(CMAKE_CXX_STANDARD 17)
-add_library(gdloader SHARED loader.cpp)
-target_link_libraries(gdloader ${CMAKE_DL_LIBS})
+project(gdport_runtime C CXX ASM)
+
+if(ANDROID)
+    set(CMAKE_OBJC_COMPILER "${CMAKE_C_COMPILER}" CACHE FILEPATH "" FORCE)
+    set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}" CACHE FILEPATH "" FORCE)
+endif()
+enable_language(OBJC OBJCXX)
+
+include(FetchContent)
+
+set(BUILD_SHARED_LIBOBJC ON CACHE BOOL "" FORCE)
+set(BUILD_STATIC_LIBOBJC OFF CACHE BOOL "" FORCE)
+set(TESTS OFF CACHE BOOL "" FORCE)
+set(OLDABI_COMPAT ON CACHE BOOL "" FORCE)
+set(STRICT_APPLE_COMPATIBILITY ON CACHE BOOL "" FORCE)
+set(LEGACY_COMPAT OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    gnustep_objc_runtime
+    GIT_REPOSITORY https://github.com/gnustep/libobjc2.git
+    GIT_TAG e877e782fb965c4e870d2ecf6aff58dddc6290ae
+    GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(gnustep_objc_runtime)
+
+set_target_properties(objc PROPERTIES VERSION "" SOVERSION "" OUTPUT_NAME "objc")
+
+add_library(gdloader SHARED loader.cpp mac_compat.cpp)
+target_link_libraries(gdloader PRIVATE ${CMAKE_DL_LIBS})

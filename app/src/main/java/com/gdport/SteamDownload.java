@@ -15,16 +15,20 @@ import in.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager;
 import in.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback;
 import in.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback;
 import java.io.File;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-// La contrasena y el token solo viven en memoria: no se guardan.
-// Con user == null se inicia sesion por codigo QR.
+// La contrasena solo vive en memoria; los tokens se guardan cifrados si se solicita.
 class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private static final int GD_APP_ID = 322170;
     private final MainActivity ui;
     private final String user;
+    private final String refreshToken;
     private String pass;
+    private final boolean qrLogin;
+    private final boolean rememberSession;
     private final File dir;
     private final File done;
     private volatile boolean running = true;
@@ -33,12 +37,28 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private volatile CompletableFuture<AuthPollResult> poll;
     private SteamClient client;
 
-    SteamDownload(MainActivity ui, String user, String pass, File dir) {
+    private SteamDownload(MainActivity ui, String user, String pass, String refreshToken,
+                          boolean qrLogin, boolean rememberSession, File dir) {
         this.ui = ui;
         this.user = user;
         this.pass = pass;
+        this.refreshToken = refreshToken;
+        this.qrLogin = qrLogin;
+        this.rememberSession = rememberSession;
         this.dir = dir;
         this.done = new File(dir, ".completo");
+    }
+
+    static SteamDownload credentials(MainActivity ui, String user, String pass, boolean remember, File dir) {
+        return new SteamDownload(ui, user, pass, null, false, remember, dir);
+    }
+
+    static SteamDownload qrSession(MainActivity ui, boolean remember, File dir) {
+        return new SteamDownload(ui, null, null, null, true, remember, dir);
+    }
+
+    static SteamDownload savedSession(MainActivity ui, String user, String token, File dir) {
+        return new SteamDownload(ui, user, null, token, false, true, dir);
     }
 
     void stop() {
@@ -62,6 +82,13 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
             manager.subscribe(LoggedOnCallback.class, cb -> {
                 if (cb.getResult() != EResult.OK) {
                     ui.log("Steam rechazo el inicio: " + cb.getResult());
+                    if (refreshToken != null) {
+                        try {
+                            SteamSessionStore.clear(ui);
+                        } catch (IOException e) {
+                            ui.log("Steam rechazo la sesi\u00f3n y no se pudo borrar el token: " + e.getMessage());
+                        }
+                    }
                     running = false;
                 }
             });
@@ -92,10 +119,20 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
     private void logOn(SteamUser steamUser) {
         try {
             if (!running) return;
+            if (!rememberSession) SteamSessionStore.clear(ui);
             AuthSessionDetails auth = new AuthSessionDetails();
             auth.deviceFriendlyName = "GD Port";
-            auth.persistentSession = false;
-            if (user == null) {
+            auth.persistentSession = rememberSession;
+            if (refreshToken != null) {
+                LogOnDetails details = new LogOnDetails();
+                details.setUsername(user);
+                details.setAccessToken(refreshToken);
+                details.setShouldRememberPassword(true);
+                details.setLoginID(149);
+                steamUser.logOn(details);
+                return;
+            }
+            if (qrLogin) {
                 QrAuthSession qr = client.getAuthentication().beginAuthSessionViaQR(auth).get();
                 qr.setChallengeUrlChanged(s -> ui.showQrCode(s.getChallengeUrl()));
                 ui.showQrCode(qr.getChallengeUrl());
@@ -110,9 +147,19 @@ class SteamDownload implements Runnable, IDownloadListener, IAuthenticator {
             if (!running) return;
             AuthPollResult result = poll.get();
             pass = null;
+            if (rememberSession) {
+                try {
+                    SteamSessionStore.save(ui, result.getAccountName(), result.getRefreshToken());
+                } catch (GeneralSecurityException | IOException e) {
+                    ui.log("No se pudo guardar la sesi\u00f3n cifrada: " + e.getMessage());
+                    running = false;
+                    return;
+                }
+            }
             LogOnDetails details = new LogOnDetails();
             details.setUsername(result.getAccountName());
             details.setAccessToken(result.getRefreshToken());
+            details.setShouldRememberPassword(rememberSession);
             details.setLoginID(149);
             steamUser.logOn(details);
         } catch (Exception e) {
