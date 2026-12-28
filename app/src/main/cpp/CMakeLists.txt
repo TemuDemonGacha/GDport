@@ -44,5 +44,7 @@ add_subdirectory("${gnustep_objc_runtime_SOURCE_DIR}" "${gnustep_objc_runtime_BI
 
 set_target_properties(objc PROPERTIES VERSION "" SOVERSION "" OUTPUT_NAME "objc")
 
-add_library(gdloader SHARED loader.cpp mac_compat.cpp)
+add_library(gdloader SHARED loader.cpp mac_compat.cpp launch_guard.cpp)
+set_source_files_properties(loader.cpp PROPERTIES
+    COMPILE_DEFINITIONS "Java_com_gdport_MainActivity_launch=gdport_launch_unchecked")
 target_link_libraries(gdloader PRIVATE ${CMAKE_DL_LIBS})
